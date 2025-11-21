@@ -1,17 +1,91 @@
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Brain, ArrowLeft, Activity, Users } from "lucide-react";
+import { ArrowLeft, Brain, AlertTriangle, TrendingUp } from "lucide-react";
 import { Link } from "react-router-dom";
 import { AnalysisPanel } from "@/components/AnalysisPanel";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
+const API_BASE_URL = "http://127.0.0.1:8000";
+
+type RiskLevel = "low" | "medium" | "high" | "error";
+
+interface HistoryItem {
+  id: number;
+  hsrs_score: number;   // 0–1 from backend
+  risk_level: RiskLevel;
+  created_at: string;
+}
+
 const Psychologist = () => {
-  const recentSessions = [
-    { id: "P-2847", patient: "Patient A", risk: "medium", lastContact: "2 hours ago" },
-    { id: "P-2846", patient: "Patient B", risk: "high", lastContact: "4 hours ago" },
-    { id: "P-2845", patient: "Patient C", risk: "low", lastContact: "1 day ago" }
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  // Example static clients list (still just UI/demo)
+  const recentClients = [
+    { id: "CL-1047", type: "Acute Stress", risk: "high", status: "Active" },
+    { id: "CL-1046", type: "Panic Episodes", risk: "critical", status: "Close Monitoring" },
+    { id: "CL-1045", type: "Burnout & Fatigue", risk: "medium", status: "Ongoing" }
   ];
+
+  useEffect(() => {
+    const loadHistory = async () => {
+      setLoadingHistory(true);
+      try {
+        // 1) Get psychologist user
+        const userRes = await fetch(`${API_BASE_URL}/users/by-role/psychologist`);
+        if (!userRes.ok) {
+          const text = await userRes.text();
+          console.error("Failed to load psychologist user:", userRes.status, text);
+          return;
+        }
+        const userData = await userRes.json();
+        const psychologistId = userData.id;
+
+        // 2) Get recent analyses
+        const res = await fetch(
+          `${API_BASE_URL}/analysis/user/${psychologistId}/recent?limit=50`
+        );
+
+        if (!res.ok) {
+          const text = await res.text();
+          console.error("History error:", res.status, text);
+          return;
+        }
+
+        const data = await res.json();
+        setHistory(data);
+      } catch (e) {
+        console.error("Failed to load history", e);
+      } finally {
+        setLoadingHistory(false);
+      }
+    };
+
+    loadHistory();
+  }, []);
+
+  const totalAnalyses = history.length;
+
+  const criticalAlerts = history.filter((item) => {
+    const score100 = item.hsrs_score * 100;
+    return item.risk_level === "high" && score100 >= 85;
+  }).length;
+
+  const activeCases = history.filter((item) => {
+    return item.risk_level === "medium" || item.risk_level === "high";
+  }).length;
+
+  const analyzedToday = history.filter((item) => {
+    const created = new Date(item.created_at);
+    const now = new Date();
+    return (
+      created.getFullYear() === now.getFullYear() &&
+      created.getMonth() === now.getMonth() &&
+      created.getDate() === now.getDate()
+    );
+  }).length;
 
   return (
     <div className="min-h-screen bg-gradient-muted">
@@ -27,19 +101,21 @@ const Psychologist = () => {
                 </Button>
               </Link>
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-accent/10 rounded-lg flex items-center justify-center">
-                  <Brain className="w-6 h-6 text-accent" />
+                <div className="w-10 h-10 bg-primary/10 rounded-lg flex items-center justify-center">
+                  <Brain className="w-6 h-6 text-primary" />
                 </div>
                 <div>
                   <h1 className="text-xl font-bold text-foreground">Psychologist Portal</h1>
-                  <p className="text-xs text-muted-foreground">Mental Health Communication Analysis</p>
+                  <p className="text-xs text-muted-foreground">
+                    Cognitive, emotional, and behavioral state analysis
+                  </p>
                 </div>
               </div>
             </div>
             <div className="flex items-center gap-3">
               <ThemeToggle />
               <Badge variant="secondary" className="text-xs">
-                Clinician ID: PSY-4721
+                Clinician ID: PSY-104
               </Badge>
             </div>
           </div>
@@ -53,99 +129,100 @@ const Psychologist = () => {
             <Card className="p-6">
               <div className="flex items-center justify-between mb-6">
                 <div>
-                  <h2 className="text-2xl font-bold text-foreground">Mental State Analysis</h2>
+                  <h2 className="text-2xl font-bold text-foreground">
+                    Mental State & HSRS Dashboard
+                  </h2>
                   <p className="text-sm text-muted-foreground mt-1">
-                    Analyze patient communications for emotional distress, cognitive patterns, and crisis indicators
+                    Evaluate emotional load, cognitive distortions, and burnout risk from client narratives
                   </p>
                 </div>
               </div>
             </Card>
 
             <AnalysisPanel userRole="psychologist" context="psychology" />
-
-
-            {/* Clinical Notes Section */}
-            <Card className="p-6">
-              <h3 className="text-lg font-semibold text-foreground mb-4">Analysis Interpretation Guidelines</h3>
-              <div className="space-y-4 text-sm text-muted-foreground">
-                <div>
-                  <h4 className="font-medium text-foreground mb-2">High HSRS Scores (70-100)</h4>
-                  <p>Indicate severe emotional distress, cognitive overload, or crisis states requiring immediate clinical attention. Consider emergency intervention protocols.</p>
-                </div>
-                <div>
-                  <h4 className="font-medium text-foreground mb-2">Medium HSRS Scores (40-69)</h4>
-                  <p>Suggest elevated stress, decision fatigue, or emotional instability. Recommend increased monitoring and therapeutic support.</p>
-                </div>
-                <div>
-                  <h4 className="font-medium text-foreground mb-2">Low HSRS Scores (0-39)</h4>
-                  <p>Indicate stable emotional and cognitive states. Continue standard therapeutic protocols with routine check-ins.</p>
-                </div>
-              </div>
-            </Card>
           </div>
 
           {/* Sidebar */}
           <div className="space-y-6">
             {/* Statistics */}
             <Card className="p-6">
-              <h3 className="text-lg font-semibold text-foreground mb-4">Session Overview</h3>
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted-foreground">High Risk Patients</span>
-                  <span className="text-2xl font-bold text-destructive">2</span>
+              <h3 className="text-lg font-semibold text-foreground mb-4">
+                Today's Caseload Snapshot
+              </h3>
+
+              {loadingHistory ? (
+                <p className="text-sm text-muted-foreground">Loading stats…</p>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-muted-foreground">High Distress Clients</span>
+                    <span className="text-2xl font-bold text-destructive">
+                      {criticalAlerts}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-muted-foreground">Active Sessions</span>
+                    <span className="text-2xl font-bold text-warning">
+                      {activeCases}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-muted-foreground">Analyzed Today</span>
+                    <span className="text-2xl font-bold text-foreground">
+                      {analyzedToday}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-muted-foreground">Total Analyses</span>
+                    <span className="text-2xl font-bold text-info">
+                      {totalAnalyses}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted-foreground">Active Monitoring</span>
-                  <span className="text-2xl font-bold text-warning">8</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted-foreground">Analyses Today</span>
-                  <span className="text-2xl font-bold text-foreground">15</span>
-                </div>
-              </div>
+              )}
             </Card>
 
-            {/* Recent Sessions */}
+            {/* Recent Clients (static demo) */}
             <Card className="p-6">
-              <h3 className="text-lg font-semibold text-foreground mb-4">Recent Sessions</h3>
+              <h3 className="text-lg font-semibold text-foreground mb-4">Recent Clients</h3>
               <div className="space-y-3">
-                {recentSessions.map((session) => (
-                  <div key={session.id} className="p-3 bg-muted rounded-lg">
+                {recentClients.map((client) => (
+                  <div key={client.id} className="p-3 bg-muted rounded-lg">
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm font-medium text-foreground">{session.patient}</span>
+                      <span className="text-sm font-medium text-foreground">{client.id}</span>
                       <Badge 
-                        variant={session.risk === "high" ? "destructive" : "secondary"}
+                        variant={client.risk === "critical" ? "destructive" : "secondary"}
                         className="text-xs"
                       >
-                        {session.risk}
+                        {client.risk}
                       </Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground mb-1">ID: {session.id}</p>
-                    <p className="text-xs text-muted-foreground">Last Contact: {session.lastContact}</p>
+                    <p className="text-xs text-muted-foreground mb-1">{client.type}</p>
+                    <p className="text-xs text-muted-foreground">Status: {client.status}</p>
                   </div>
                 ))}
               </div>
             </Card>
 
-            {/* Analysis Focus */}
+            {/* Focus Areas */}
             <Card className="p-6">
-              <h3 className="text-lg font-semibold text-foreground mb-4">Clinical Indicators</h3>
+              <h3 className="text-lg font-semibold text-foreground mb-4">Clinical Focus</h3>
               <div className="space-y-3 text-sm text-muted-foreground">
                 <div className="flex items-start gap-2">
-                  <Activity className="w-4 h-4 text-accent mt-0.5" />
-                  <span>Emotional overload patterns</span>
+                  <AlertTriangle className="w-4 h-4 text-destructive mt-0.5" />
+                  <span>Suicidal ideation & self-harm language</span>
                 </div>
                 <div className="flex items-start gap-2">
-                  <Activity className="w-4 h-4 text-accent mt-0.5" />
-                  <span>Cognitive distortion markers</span>
+                  <AlertTriangle className="w-4 h-4 text-warning mt-0.5" />
+                  <span>Panic, catastrophic thinking, and cognitive distortions</span>
                 </div>
                 <div className="flex items-start gap-2">
-                  <Activity className="w-4 h-4 text-accent mt-0.5" />
-                  <span>Crisis escalation signals</span>
+                  <AlertTriangle className="w-4 h-4 text-info mt-0.5" />
+                  <span>Burnout, fatigue, and decision overload</span>
                 </div>
                 <div className="flex items-start gap-2">
-                  <Users className="w-4 h-4 text-accent mt-0.5" />
-                  <span>Social support indicators</span>
+                  <TrendingUp className="w-4 h-4 text-accent mt-0.5" />
+                  <span>Tracking improvement & stabilization over time</span>
                 </div>
               </div>
             </Card>

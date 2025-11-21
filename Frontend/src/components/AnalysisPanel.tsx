@@ -8,7 +8,7 @@ import { useState } from "react";
 import { AudioRecorder } from "./AudioRecorder";
 
 interface AnalysisResult {
-  hsrsScore: number; // 0–100
+  hsrsScore: number; // 0–100 (frontend)
   riskLevel: "low" | "medium" | "high" | "critical";
   emotionalState: string;
   cognitiveLoad: string;
@@ -42,19 +42,6 @@ export const AnalysisPanel = ({ userRole, context }: AnalysisPanelProps) => {
     setError(null);
   };
 
-  const getRiskColor = (level: string) => {
-    switch (level) {
-      case "critical":
-        return "text-destructive";
-      case "high":
-        return "text-warning";
-      case "medium":
-        return "text-info";
-      default:
-        return "text-success";
-    }
-  };
-
   const getRiskBadgeVariant = (level: string) => {
     switch (level) {
       case "critical":
@@ -73,6 +60,8 @@ export const AnalysisPanel = ({ userRole, context }: AnalysisPanelProps) => {
 
     const res = await fetch(`${API_BASE_URL}/users/by-role/${userRole}`);
     if (!res.ok) {
+      const t = await res.text();
+      console.error("Failed to load user for this portal:", res.status, t);
       throw new Error("Failed to load user for this portal");
     }
     const data = await res.json();
@@ -102,14 +91,18 @@ export const AnalysisPanel = ({ userRole, context }: AnalysisPanelProps) => {
       });
 
       if (!res.ok) {
+        const t = await res.text();
+        console.error("Analysis error:", res.status, t);
         throw new Error("Analysis request failed");
       }
 
       const data = await res.json();
 
+      // Backend sends hsrs_score as 0–1 → convert to 0–100
       const rawScore = (data.hsrs_score ?? 0) * 100;
       const hsrsScore = Math.round(rawScore);
 
+      // Map backend risk_level → UI riskLevel
       let riskLevelBackend: string = data.risk_level || "low";
       let riskLevel: AnalysisResult["riskLevel"];
 
@@ -125,6 +118,7 @@ export const AnalysisPanel = ({ userRole, context }: AnalysisPanelProps) => {
 
       const emo = data.emotional_state || {};
       const top = emo.top_emotions?.[0];
+
       const emotionalState = top
         ? `${top.label} (${Math.round((top.score ?? 0) * 100)}%)`
         : "Not clearly classified";
@@ -132,6 +126,7 @@ export const AnalysisPanel = ({ userRole, context }: AnalysisPanelProps) => {
       const cognitiveLoad: string =
         emo.explanation || "No detailed explanation from model.";
 
+      // Urgency markers (still computed on frontend)
       const urgencyMarkers: string[] = [];
       const label = (top?.label || "").toLowerCase();
 
@@ -142,17 +137,24 @@ export const AnalysisPanel = ({ userRole, context }: AnalysisPanelProps) => {
         urgencyMarkers.push("High human-state risk");
       }
 
+      // 🔥 Recommended actions from AI (preferred)
+      const aiRecommended: string[] =
+        emo.recommended_actions || data.recommended_actions || [];
+
+      // Fallback if AI didn’t send anything
       const recommendations: string[] =
-        riskLevel === "critical" || riskLevel === "high"
-          ? [
-              "Pause critical decisions.",
-              "Do not share credentials or approve payments under pressure.",
-              "Escalate to a supervisor or mental health professional if needed.",
-            ]
-          : [
-              "Proceed with caution and verify claims.",
-              "Maintain normal security hygiene.",
-            ];
+        aiRecommended.length > 0
+          ? aiRecommended
+          : riskLevel === "critical" || riskLevel === "high"
+            ? [
+                "Pause critical decisions.",
+                "Do not share credentials or approve payments under pressure.",
+                "Escalate to a supervisor or mental health professional if needed.",
+              ]
+            : [
+                "Proceed with caution and verify claims.",
+                "Maintain normal security hygiene.",
+              ];
 
       setResult({
         hsrsScore,
@@ -299,9 +301,11 @@ export const AnalysisPanel = ({ userRole, context }: AnalysisPanelProps) => {
 
         <TabsContent value="audio">
           {/* You can later wire AudioRecorder to send transcript to same /analysis endpoint */}
-          <AudioRecorder onAnalysisComplete={function (result: any): void {
-            throw new Error("Function not implemented.");
-          } } />
+          <AudioRecorder
+            onAnalysisComplete={() => {
+              // no-op for now so it doesn't crash
+            }}
+          />
         </TabsContent>
       </Tabs>
     </div>

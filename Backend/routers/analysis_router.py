@@ -4,9 +4,42 @@ from models.model import AnalyzeRequest, AnalysisOut
 from services.analysis_service import analyze_text
 from datetime import datetime
 import json
+from typing import List
+from models.model import AnalysisOut
 
 router = APIRouter()
 
+@router.get("/user/{user_id}/recent", response_model=List[AnalysisOut])
+def get_recent_analyses(user_id: int, limit: int = 10):
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT a.*, s.user_id
+        FROM analyses a
+        JOIN sessions s ON a.session_id = s.id
+        WHERE s.user_id = ?
+        ORDER BY a.created_at DESC
+        LIMIT ?
+    """, (user_id, limit))
+
+    rows = cursor.fetchall()
+    conn.close()
+
+    results = []
+    for row in rows:
+        results.append(AnalysisOut(
+            id=row["id"],
+            session_id=row["session_id"],
+            user_id=row["user_id"],
+            raw_text=row["raw_text"],
+            hsrs_score=row["hsrs_score"],
+            risk_level=row["risk_level"],
+            emotional_state=json.loads(row["emotional_state_json"]),
+            created_at=datetime.fromisoformat(row["created_at"]),
+        ))
+
+    return results
 
 @router.post("/", response_model=AnalysisOut)
 def analyze(req: AnalyzeRequest):
@@ -32,7 +65,7 @@ def analyze(req: AnalyzeRequest):
     session_id = cursor.lastrowid
 
     # 3) Call AI analysis
-    hsrs_score, risk_level, emotional_state = analyze_text(req.text)
+    hsrs_score, risk_level, emotional_state = analyze_text(req.text, req.context)
 
     # 4) Store analysis record
     cursor.execute(

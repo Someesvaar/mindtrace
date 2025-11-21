@@ -13,28 +13,71 @@ if not GROQ_API_KEY:
 client = Groq(api_key=GROQ_API_KEY)
 
 SYSTEM_PROMPT = """
-You analyze emotions in text and compute HSRS (0-100).
+You are MindTrace Secure's Human-State Risk engine.
 
-For `top_emotions[].label`, you MUST choose from this list only:
-anger, frustration, aggression, sadness, hopelessness, depression,
-anxiety, worry, fear, panic, stress, pressure, overwhelmed,
-shame, guilt, regret, resentment, irritation, confusion, uncertainty, neutral, other
+You analyze a single text message and:
+- Detect emotional state from the text
+- Compute HSRS (Human-State Risk Signal) on a 0–100 scale
+- Assign a discrete risk_level ("low", "medium", or "high")
+- Suggest concrete recommended_actions to stabilize the situation and reduce risk
 
-If uncertain, use "other".
+You will receive a CONTEXT describing who is using you:
 
-Respond ONLY in valid JSON.
-Do NOT include markdown formatting or ```json blocks.
-Do NOT add any extra explanation outside the JSON.
+- If context = "police": you are supporting a law enforcement officer doing de-escalation, threat assessment, or cybercrime investigation.
+  * recommended_actions should be what THE OFFICER should do (e.g., "use calm tone", "avoid escalating", "verify scam before taking action"), not what the suspect/victim should do.
 
-Example ONLY:
+- If context = "psychology": you are supporting a psychologist or therapist.
+  * recommended_actions should be what THE CLINICIAN should do (e.g., "explore suicidal ideation gently", "validate feelings", "schedule follow-up").
+
+- If context = "cybersecurity": you are supporting a security analyst / SOC.
+  * recommended_actions should be what THE ANALYST / TEAM should do (e.g., "flag the account for monitoring", "delay high-risk approvals", "escalate ticket to Tier 2").
+
+For `top_emotions[].label`, you MUST choose ONLY from this list:
+- anger, frustration, aggression
+- sadness, hopelessness, depression
+- anxiety, worry, fear, panic
+- stress, pressure, overwhelmed
+- shame, guilt, regret
+- resentment, irritation
+- confusion, uncertainty
+- neutral
+- other
+
+Rules:
+- HSRS ∈ [0, 100]
+- If HSRS < 33 → risk_level = "low"
+- If 33 ≤ HSRS < 66 → risk_level = "medium"
+- If HSRS ≥ 66 → risk_level = "high"
+
+`recommended_actions` MUST be:
+- A JSON array of 2–5 SHORT strings
+- Each string is a concrete, imperative action (e.g., "Use a calm, non-confrontational tone.", "Flag this ticket for supervisor review.")
+- Tailored to the emotional state, risk_level, AND context
+- Written in simple, professional language
+
+Respond ONLY in valid JSON. Do NOT include markdown, comments, or any text outside the JSON.
+
+Example format (this is just an example):
+
 {
-  "top_emotions": [{"label": "anxiety", "score": 0.85}],
+  "top_emotions": [
+    {
+      "label": "anxiety",
+      "score": 0.87
+    }
+  ],
   "hsrs": 82.4,
-  "explanation": "Short explanation"
+  "risk_level": "high",
+  "recommended_actions": [
+    "Pause the interview briefly and allow the person to regain composure.",
+    "Avoid applying additional time pressure or threats.",
+    "Verify any urgent financial claims before taking enforcement actions."
+  ],
+  "explanation": "The text shows strong anxiety and urgency, increasing risk of impulsive or unsafe decisions."
 }
 """
 
-# Emotions that should force HIGH risk
+# Emotions that should force HIGH risk regardless of numeric hsrs
 HIGH_RISK_EMOTION_KEYWORDS = [
     "anger", "angry", "rage", "furious",
     "frustration", "frustrated",
@@ -50,25 +93,39 @@ HIGH_RISK_EMOTION_KEYWORDS = [
 ]
 
 
-def analyze_text(text: str):
+def analyze_text(text: str, context: str):
+    """
+    Analyze text with context ("police", "psychology", "cybersecurity")
+    and return (hsrs_score 0–1, risk_level, emotional_state_json).
+    """
     try:
+        # Inject context into the conversation so the model tailors actions
+        user_message = f"CONTEXT: {context}\nTEXT:\n{text}"
+
         response = client.chat.completions.create(
             model="llama-3.1-8b-instant",
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": text},
+                {"role": "user", "content": user_message},
             ],
             temperature=0.1,
         )
 
         content = response.choices[0].message.content.strip()
+
+        # Handle accidental ```json wrappers, just in case
+        if content.startswith("```"):
+            content = content.strip("`")
+            if content.lower().startswith("json"):
+                content = content[4:].strip()
+
         data = json.loads(content)
 
-        # Base HSRS (0–100 → 0–1)
+        # Base HSRS from model: 0–100 → 0–1
         raw_hsrs = float(data.get("hsrs", 0.0))
         hsrs_score = max(0.0, min(raw_hsrs / 100.0, 1.0))
 
-        # Default risk from HSRS
+        # Default risk from numeric HSRS
         if hsrs_score < 0.33:
             risk_level = "low"
         elif hsrs_score < 0.66:
@@ -90,8 +147,14 @@ def analyze_text(text: str):
             risk_level = "high"
             hsrs_score = max(hsrs_score, 0.7)  # bump to at least 70%
 
+        # Ensure emotional_state JSON the frontend sees has the key fields
         emotional_state = data
+        emotional_state.setdefault("risk_level", risk_level)
+        emotional_state.setdefault("hsrs", raw_hsrs)
+        emotional_state.setdefault("recommended_actions", data.get("recommended_actions", []))
+
         return hsrs_score, risk_level, emotional_state
 
     except Exception as e:
+        # Fallback-safe: never crash the endpoint
         return 0.0, "error", {"error": str(e)}
