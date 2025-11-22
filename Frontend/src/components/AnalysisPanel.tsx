@@ -299,14 +299,125 @@ export const AnalysisPanel = ({ userRole, context }: AnalysisPanelProps) => {
           )}
         </TabsContent>
 
-        <TabsContent value="audio">
-          {/* You can later wire AudioRecorder to send transcript to same /analysis endpoint */}
-          <AudioRecorder
-            onAnalysisComplete={() => {
-              // no-op for now so it doesn't crash
-            }}
-          />
-        </TabsContent>
+        <TabsContent value="audio" className="space-y-4">
+  <Card className="p-6 space-y-4">
+    <h3 className="text-lg font-semibold text-foreground">Audio Analysis (Groq Whisper)</h3>
+    <p className="text-sm text-muted-foreground">
+      Record a short voice sample. MindTrace will transcribe and analyze it using the same HSRS model.
+    </p>
+
+    <AudioRecorder
+      onAudioReady={async (blob: Blob) => {
+        try {
+          setIsAnalyzing(true);
+          setError(null);
+          setResult(null);
+
+          const uid = await ensureUser();
+
+          const formData = new FormData();
+          formData.append("user_id", String(uid));
+          formData.append("context", context);
+          formData.append("audio_file", blob, "voice_sample.webm");
+
+          const res = await fetch(`${API_BASE_URL}/audio/analyze`, {
+            method: "POST",
+            body: formData,
+          });
+
+          if (!res.ok) {
+            const errorText = await res.text();
+            throw new Error(`Audio analysis failed: ${errorText}`);
+          }
+
+          const data = await res.json();
+
+          // ---- SAME RESULT PROCESSING AS TEXT ----
+          const rawScore = (data.hsrs_score ?? 0) * 100;
+          const hsrsScore = Math.round(rawScore);
+
+          let riskLevelBackend = data.risk_level || "low";
+          let riskLevel;
+          if (riskLevelBackend === "high" && hsrsScore >= 85) riskLevel = "critical";
+          else if (riskLevelBackend === "high") riskLevel = "high";
+          else if (riskLevelBackend === "medium") riskLevel = "medium";
+          else riskLevel = "low";
+
+          const emo = data.emotional_state || {};
+          const top = emo.top_emotions?.[0];
+
+          const emotionalState = top
+            ? `${top.label} (${Math.round((top.score ?? 0) * 100)}%)`
+            : "Not clearly classified";
+
+          const cognitiveLoad = emo.explanation || "No detailed explanation from model.";
+
+          const urgencyMarkers: string[] = [];
+          const label = (top?.label || "").toLowerCase();
+
+          if (["anxiety", "panic", "fear", "stress"].some((k) => label.includes(k)))
+            urgencyMarkers.push("Emotional escalation detected");
+          if (hsrsScore >= 80) urgencyMarkers.push("High human-state risk");
+
+          const aiRecommended = emo.recommended_actions || data.recommended_actions || [];
+          const recommendations =
+            aiRecommended.length > 0
+              ? aiRecommended
+              : riskLevel === "critical" || riskLevel === "high"
+              ? [
+                  "Pause critical actions.",
+                  "Do not proceed under emotional pressure.",
+                  "Escalate to specialist if needed.",
+                ]
+              : ["Maintain situational awareness."];
+
+          // 👇 Show transcript inside textbox
+          if (data.raw_text || data.transcript) {
+            setTextInput(data.raw_text || data.transcript);
+          }
+
+          setResult({
+            hsrsScore,
+            riskLevel,
+            emotionalState,
+            cognitiveLoad,
+            urgencyMarkers,
+            recommendations,
+          });
+        } catch (e: any) {
+          setError(e.message || "Audio analysis failed");
+        } finally {
+          setIsAnalyzing(false);
+        }
+      }}
+    />
+  </Card>
+
+  {/* Reuse same result display panel */}
+  {result && (
+    <Card className="p-6 space-y-4">
+      <h3 className="text-lg font-semibold">Audio Analysis Result</h3>
+      <p><strong>Transcript:</strong> {textInput}</p>
+      <p><strong>HSRS:</strong> {result.hsrsScore} / 100</p>
+      <p><strong>Risk Level:</strong> {result.riskLevel}</p>
+
+      <h4>Urgency & Safety Indicators</h4>
+      {result.urgencyMarkers.length > 0 ? (
+        <ul>
+          {result.urgencyMarkers.map((m, i) => <li key={i}>⚠ {m}</li>)}
+        </ul>
+      ) : (
+        <p>✔ No strong urgency markers detected</p>
+      )}
+
+      <h4>Recommended Actions</h4>
+      <ul>
+        {result.recommendations.map((r, i) => <li key={i}>👉 {r}</li>)}
+      </ul>
+    </Card>
+  )}
+</TabsContent>
+
       </Tabs>
     </div>
   );
